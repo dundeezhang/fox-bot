@@ -1,0 +1,79 @@
+#!/bin/bash
+# foxbotctl: run fox-bot on this Linux machine. Use it with sudo.
+#   status     what systemd says, the installed commit, and the last log lines
+#   busy       is the bot busy right now? (exit 0 idle, 1 busy, 2 can't tell)
+#   restart    restart the bot (after install.sh or an env change). Refuses while it is answering somebody:
+#              --soon waits until that is done and lets nothing new start; --force doesn't wait
+#   start      check the install (doctor), then start the bot and have it start after a reboot
+#   stop       stop the bot and keep it off after a reboot
+#   doctor     python -m foxbot doctor
+#   logs       follow the logs (Ctrl-C to stop)
+#   admin      print a one-time admin page link (local sign-in) and the SSH tunnel it needs
+#   import-api-key            save an ANTHROPIC_API_KEY typed or piped in
+#   chat-trial [MODEL]        made-up messages to the real chat model; nothing real is touched (a few cents)
+#   work-trial [PART]         the queen and her knights for real, with pretend people (PART: routes, a few cents; work, a dollar or two)
+set -euo pipefail
+APP=/opt/fox-bot; PY=/opt/foxbot-venv/bin/python; CONF=/etc/foxbot; ENVF="$CONF/foxbot.env"
+cmd="${1:-help}"; shift || true
+usage() { sed -n '2,/^set /{/^#/p;}' "$0"; }
+[ "$cmd" != help ] || { usage; exit 0; }
+[ "$(id -u)" = 0 ] || { echo "run it with sudo: sudo foxbotctl $cmd" >&2; exit 1; }
+cd /
+base=(PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 "FOXBOT_ENV_FILE=$ENVF" "PYTHONPATH=$APP")
+# the bot's commands run as the bot's user with a clean environment, never as root
+py() { runuser -u foxbot -- env -i "${base[@]}" HOME=/home/foxbot USER=foxbot LOGNAME=foxbot "$PY" -m foxbot "$@"; }
+envval() { sed -n "s/^$1=//p" "$ENVF" 2>/dev/null | tail -1; }
+active() { systemctl is-active --quiet foxbot.service; }
+busy() { if active; then py busy; else echo "idle: the bot isn't running"; fi; }
+DRAIN=/var/lib/foxbot/run/drain; CLOSING=/var/lib/foxbot/run/closing
+case "$cmd" in
+  status)
+    echo "installed: $(cat "$APP/INSTALLED_COMMIT" 2>/dev/null || echo '?')"
+    echo "foxbot.service: $(systemctl is-active foxbot.service || true), $(systemctl is-enabled foxbot.service 2>/dev/null || true)"
+    busy || true
+    journalctl -u foxbot.service -n 5 --no-pager -o cat 2>/dev/null || true ;;
+  busy) busy ;;
+  restart)
+    force=""; soon=""
+    for a in "$@"; do case "$a" in --force) force=1 ;; --soon) soon=1 ;; *) usage; exit 64 ;; esac; done
+    if [ -n "$soon" ] && active; then
+      trap 'rm -f "$DRAIN" "$CLOSING"' EXIT; trap 'exit 1' INT TERM
+      install -m 644 /dev/null "$DRAIN"; sleep 3          # the bot writes down what it does every 2 s
+      for _ in $(seq 1 "${FOXBOT_DRAIN_TRIES:-800}"); do
+        # idle: now slash commands are answered with "try again in ten seconds", and if none slipped in just before that, it's really idle
+        if busy >/dev/null 2>&1; then install -m 644 /dev/null "$CLOSING"; sleep 3; busy >/dev/null 2>&1 && break; rm -f "$CLOSING"; fi
+        sleep 2
+      done
+    fi
+    if [ -z "$force" ] && ! line="$(busy 2>/dev/null)"; then
+      echo "Not restarting: ${line:-cannot tell whether the bot is busy}"
+      echo "foxbotctl restart --soon waits until what is running is done and starts nothing new; --force doesn't wait"
+      exit 1
+    fi
+    systemctl restart foxbot.service
+    echo "restarted ($(cat "$APP/INSTALLED_COMMIT"))" ;;
+  start)
+    if [ "${1:-}" != --force ]; then
+      py doctor || { echo; echo "Fix the FAIL lines first (or: foxbotctl start --force)."; exit 1; }
+    fi
+    systemctl enable --now foxbot.service; echo "started" ;;
+  stop) systemctl disable --now foxbot.service; echo "stopped" ;;
+  doctor) py doctor "$@" ;;
+  logs) exec journalctl --unit=foxbot.service -n 50 -f -o short ;;
+  admin)
+    port="$(envval FOXBOT_ADMIN_PORT)"; port="${port:-8787}"
+    url="$(py admin-link)" || exit 1
+    echo "On your own computer, keep this open:  ssh -N -L $port:127.0.0.1:$port <this machine>"
+    echo "(the local port must be $port too). Then open this link; it works once, for 2 minutes:"
+    echo "$url" ;;
+  import-api-key)
+    if [ -t 0 ]; then read -rsp "ANTHROPIC_API_KEY (not shown): " key; echo; else IFS= read -r key || true; fi
+    [[ "$key" =~ ^sk-ant-[A-Za-z0-9_-]+$ ]] || { unset key; echo "that doesn't look like an Anthropic API key; nothing saved" >&2; exit 1; }
+    printf '%s' "$key" | env -i "${base[@]}" HOME=/root "$PY" -m foxbot set-secret ANTHROPIC_API_KEY
+    unset key
+    chown root:foxbot "$ENVF"; chmod 640 "$ENVF"
+    echo "saved. Then: sudo foxbotctl restart" ;;
+  chat-trial) py chat-trial "$@" ;;
+  work-trial) py work-trial "$@" ;;
+  *) usage; exit 64 ;;
+esac

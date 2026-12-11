@@ -1,0 +1,27 @@
+[Unit]
+Description=fox-bot Discord bot (chat, knowledge base, the queen and her knights, admin page)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=foxbot
+Group=foxbot
+UMask=0022
+# The bot reads the secrets file itself. With EnvironmentFile= they would sit in the process's start environment for
+# its whole life (/proc/<pid>/environ) and in every child that inherits it.
+Environment=FOXBOT_ENV_FILE=/etc/foxbot/foxbot.env
+Environment=PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 PYTHONUNBUFFERED=1
+WorkingDirectory=/opt/fox-bot
+ExecStart=/opt/foxbot-venv/bin/python -m foxbot run
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=60
+# the picture sandbox (bubblewrap) needs user namespaces
+NoNewPrivileges=false
+ProtectSystem=full
+PrivateTmp=true
+LimitCORE=0
+Slice=foxbot.slice
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,6 @@
+[Unit]
+Description=fox-bot's share of the machine
+
+# A low weight, so whatever else runs on this machine goes first when every core is busy. Otherwise the bot gets what it wants.
+[Slice]
+CPUWeight=20

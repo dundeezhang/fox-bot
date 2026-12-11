@@ -1,0 +1,14 @@
+# /etc/apparmor.d/bwrap (Ubuntu 24.04+). Ubuntu blocks unprivileged user namespaces (the sysctl
+# kernel.apparmor_restrict_unprivileged_userns=1) except for programs with an AppArmor profile that allows them.
+# This gives exactly one program, /usr/bin/bwrap, that permission; the restriction stays on for everything else.
+# The bot's picture sandbox (foxbot/bwrap.py) needs it. Ubuntu's own, stricter profile for it (apparmor-profiles'
+# bwrap-userns-restrict) is enough too.
+# Install: sudo bash deploy/install.sh --apparmor-bwrap
+abi <abi/4.0>,
+include <tunables/global>
+
+profile bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+
+  include if exists <local/bwrap>
+}
