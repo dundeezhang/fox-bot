@@ -312,3 +312,7 @@ one). They use real git, a real database and the real Discord glue; only Discord
 
 [AGENTS.md](AGENTS.md) is the map for coding agents (and people), [docs/work-mode.md](docs/work-mode.md) is the queen
 and her knights in detail.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
